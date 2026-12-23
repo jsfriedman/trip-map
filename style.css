@@ -111,6 +111,16 @@ html, body {
   cursor: pointer;
 }
 
+.secondary-button {
+  display: block;
+  text-align: center;
+  font-weight: 600;
+  padding: 11px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  cursor: pointer;
+}
+
 .unlock-card button:not(.link-button):disabled { opacity: 0.6; cursor: wait; }
 
 .error { color: var(--error); font-size: 0.9rem; }

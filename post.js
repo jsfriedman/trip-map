@@ -1,16 +1,24 @@
+import { formatTimestamp } from './format.js';
+import { readPhotoMetadata } from './photo-metadata.js';
+
 const REPOSITORY = 'jsfriedman/trip-backend';
 const TOKEN_STORAGE_KEY = 'trip-post-token';
 const MAX_DIMENSION_PX = 1600;
 const JPEG_QUALITY = 0.8;
 const LOCATION_OPTIONS = { enableHighAccuracy: true, timeout: 15_000, maximumAge: 5 * 60 * 1000 };
 const BASE64_CHUNK_BYTES = 0x8000;
+// An image-only list makes Chrome on Android open the system photo picker, which removes GPS data from photos.
+const ANDROID_GALLERY_ACCEPT = 'image/*,application/octet-stream';
+const NO_LOCATION_WARNING = 'This photo has no location data. Your current location will be used for its pin instead.';
 
 const elements = {
   tokenForm: document.getElementById('token-form'),
   tokenInput: document.getElementById('token-input'),
   captureSection: document.getElementById('capture-section'),
   takePhotoLabel: document.getElementById('take-photo-label'),
-  photoInput: document.getElementById('photo-input'),
+  choosePhotoLabel: document.getElementById('choose-photo-label'),
+  galleryInput: document.getElementById('gallery-input'),
+  cameraInput: document.getElementById('camera-input'),
   previewImage: document.getElementById('preview-image'),
   captionInput: document.getElementById('caption-input'),
   sendButton: document.getElementById('send-button'),
@@ -45,6 +53,7 @@ function render() {
   elements.sendButton.hidden = !state.draft;
   elements.sendButton.disabled = state.sending;
   elements.sendButton.textContent = state.sending ? 'Sending…' : state.draft?.failed ? 'Retry' : 'Send';
+  elements.choosePhotoLabel.textContent = state.draft ? 'Choose a different photo' : 'Choose photo';
   elements.takePhotoLabel.textContent = state.draft ? 'Retake photo' : 'Take photo';
   elements.status.textContent = state.message;
 }
@@ -102,21 +111,46 @@ async function uploadPhoto(draft, caption, token) {
   throw new Error(`GitHub returned HTTP ${response.status}`);
 }
 
-async function handlePhotoSelected() {
-  const file = elements.photoInput.files?.[0];
-  elements.photoInput.value = '';
+async function prepareCameraPhoto(file) {
+  const locationPromise = requestLocation();
+  return { jpeg: await resizeToJpeg(file), ts: Date.now(), locationPromise, message: '' };
+}
+
+// Resolves to null when the user declines to use their current location.
+async function prepareGalleryPhoto(file) {
+  const [jpeg, { location, takenAtMs }] = await Promise.all([resizeToJpeg(file), readPhotoMetadata(file)]);
+  if (!location && !window.confirm(NO_LOCATION_WARNING)) return null;
+  const timeNote = takenAtMs === null
+    ? 'This photo has no date, so the current time will be used.'
+    : `Taken ${formatTimestamp(takenAtMs)}.`;
+  const locationNote = location ? 'Using the photo’s location.' : 'Using your current location.';
+  return {
+    jpeg,
+    ts: takenAtMs ?? Date.now(),
+    locationPromise: location ? Promise.resolve(location) : requestLocation(),
+    message: `${timeNote} ${locationNote}`,
+  };
+}
+
+async function handlePhotoSelected(input, preparePhoto) {
+  const file = input.files?.[0];
+  input.value = '';
   if (!file) return;
+  const { draft: previousDraft, message: previousMessage } = state;
   setState({ draft: null, message: 'Preparing photo…' });
   try {
-    const locationPromise = requestLocation();
-    const jpeg = await resizeToJpeg(file);
+    const prepared = await preparePhoto(file);
+    if (!prepared) {
+      setState({ draft: previousDraft, message: previousDraft ? previousMessage : 'Photo canceled.' });
+      return;
+    }
+    const { message, ...photo } = prepared;
     if (elements.previewImage.src) URL.revokeObjectURL(elements.previewImage.src);
-    elements.previewImage.src = URL.createObjectURL(jpeg);
-    const ts = Date.now();
-    setState({ draft: { jpeg, ts, locationPromise, fileName: uploadFileName(ts), failed: false }, message: '' });
+    elements.previewImage.src = URL.createObjectURL(photo.jpeg);
+    setState({ draft: { ...photo, fileName: uploadFileName(Date.now()), failed: false }, message });
   } catch (error) {
     console.error('Preparing photo failed', error);
-    setState({ message: 'Couldn’t read that photo. Try taking it again.' });
+    setState({ message: 'Couldn’t read that photo. Try a different one.' });
   }
 }
 
@@ -147,6 +181,8 @@ elements.tokenForm.addEventListener('submit', (event) => {
 });
 
 elements.changeTokenButton.addEventListener('click', () => setState({ screen: 'token' }));
-elements.photoInput.addEventListener('change', handlePhotoSelected);
+elements.galleryInput.addEventListener('change', () => handlePhotoSelected(elements.galleryInput, prepareGalleryPhoto));
+elements.cameraInput.addEventListener('change', () => handlePhotoSelected(elements.cameraInput, prepareCameraPhoto));
+if (/Android/i.test(navigator.userAgent)) elements.galleryInput.accept = ANDROID_GALLERY_ACCEPT;
 elements.sendButton.addEventListener('click', handleSend);
 render();
