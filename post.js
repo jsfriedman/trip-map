@@ -15,7 +15,6 @@ const FILES_PICKER_OPTIONS = {
     accept: { 'image/jpeg': ['.jpg', '.jpeg'], 'image/png': ['.png'], 'image/webp': ['.webp'], 'image/heic': ['.heic'] },
   }],
 };
-const NO_LOCATION_WARNING = 'This photo has no location data. Your current location will be used for its pin instead.';
 const LOCATION_REMOVED_WARNING = 'Android removed this photo’s location before this page could read it. Your current location will be used for its pin instead.\n\nTo keep the original location, tap Cancel and pick the photo from your phone’s storage: DCIM, then Camera.';
 
 const elements = {
@@ -123,10 +122,10 @@ async function prepareCameraPhoto(file) {
   return { jpeg: await resizeToJpeg(file), ts: Date.now(), locationPromise, message: '' };
 }
 
-// Resolves to null when the user declines to use their current location.
+// Resolves to null when Android removed the location and the user declines to use their current one.
 async function prepareGalleryPhoto(file) {
   const [jpeg, { location, locationRemoved, takenAtMs }] = await Promise.all([resizeToJpeg(file), readPhotoMetadata(file)]);
-  if (!location && !window.confirm(locationRemoved ? LOCATION_REMOVED_WARNING : NO_LOCATION_WARNING)) return null;
+  if (locationRemoved && !window.confirm(LOCATION_REMOVED_WARNING)) return null;
   const timeNote = takenAtMs === null
     ? 'This photo has no date, so the current time will be used.'
     : `Taken ${formatTimestamp(takenAtMs)}.`;
