@@ -41,9 +41,10 @@ function readTakenAt(tags) {
 export async function readPhotoMetadata(file) {
   try {
     const tags = (await parse(await file.arrayBuffer(), PARSE_OPTIONS)) ?? {};
-    return { location: readLocation(tags), takenAtMs: readTakenAt(tags) };
+    const location = readLocation(tags);
+    return { location, locationRemoved: !location && tags.GPSLatitude !== undefined, takenAtMs: readTakenAt(tags) };
   } catch (error) {
     console.warn('Photo metadata could not be read', error);
-    return { location: null, takenAtMs: null };
+    return { location: null, locationRemoved: false, takenAtMs: null };
   }
 }

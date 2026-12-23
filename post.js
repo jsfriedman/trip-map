@@ -9,7 +9,14 @@ const LOCATION_OPTIONS = { enableHighAccuracy: true, timeout: 15_000, maximumAge
 const BASE64_CHUNK_BYTES = 0x8000;
 // An image-only list makes Chrome on Android open the system photo picker, which removes GPS data from photos.
 const ANDROID_GALLERY_ACCEPT = 'image/*,application/octet-stream';
+const FILES_PICKER_OPTIONS = {
+  types: [{
+    description: 'Photos',
+    accept: { 'image/jpeg': ['.jpg', '.jpeg'], 'image/png': ['.png'], 'image/webp': ['.webp'], 'image/heic': ['.heic'] },
+  }],
+};
 const NO_LOCATION_WARNING = 'This photo has no location data. Your current location will be used for its pin instead.';
+const LOCATION_REMOVED_WARNING = 'Android removed this photo’s location before this page could read it. Your current location will be used for its pin instead.\n\nTo keep the original location, tap Cancel and pick the photo from your phone’s storage: DCIM, then Camera.';
 
 const elements = {
   tokenForm: document.getElementById('token-form'),
@@ -118,8 +125,8 @@ async function prepareCameraPhoto(file) {
 
 // Resolves to null when the user declines to use their current location.
 async function prepareGalleryPhoto(file) {
-  const [jpeg, { location, takenAtMs }] = await Promise.all([resizeToJpeg(file), readPhotoMetadata(file)]);
-  if (!location && !window.confirm(NO_LOCATION_WARNING)) return null;
+  const [jpeg, { location, locationRemoved, takenAtMs }] = await Promise.all([resizeToJpeg(file), readPhotoMetadata(file)]);
+  if (!location && !window.confirm(locationRemoved ? LOCATION_REMOVED_WARNING : NO_LOCATION_WARNING)) return null;
   const timeNote = takenAtMs === null
     ? 'This photo has no date, so the current time will be used.'
     : `Taken ${formatTimestamp(takenAtMs)}.`;
@@ -132,9 +139,25 @@ async function prepareGalleryPhoto(file) {
   };
 }
 
-async function handlePhotoSelected(input, preparePhoto) {
+// Opens Android's Files app directly; the input's chooser also lists gallery apps, which remove GPS data.
+async function chooseFromFilesApp() {
+  try {
+    const [handle] = await window.showOpenFilePicker(FILES_PICKER_OPTIONS);
+    await handlePhotoSelected(await handle.getFile(), prepareGalleryPhoto);
+  } catch (error) {
+    if (error.name === 'AbortError') return;
+    console.error('Opening the Files app failed', error);
+    setState({ message: 'Couldn’t open that photo. Try again.' });
+  }
+}
+
+function takeSelectedFile(input) {
   const file = input.files?.[0];
   input.value = '';
+  return file;
+}
+
+async function handlePhotoSelected(file, preparePhoto) {
   if (!file) return;
   const { draft: previousDraft, message: previousMessage } = state;
   setState({ draft: null, message: 'Preparing photo…' });
@@ -181,8 +204,16 @@ elements.tokenForm.addEventListener('submit', (event) => {
 });
 
 elements.changeTokenButton.addEventListener('click', () => setState({ screen: 'token' }));
-elements.galleryInput.addEventListener('change', () => handlePhotoSelected(elements.galleryInput, prepareGalleryPhoto));
-elements.cameraInput.addEventListener('change', () => handlePhotoSelected(elements.cameraInput, prepareCameraPhoto));
-if (/Android/i.test(navigator.userAgent)) elements.galleryInput.accept = ANDROID_GALLERY_ACCEPT;
+elements.galleryInput.addEventListener('change', () => handlePhotoSelected(takeSelectedFile(elements.galleryInput), prepareGalleryPhoto));
+elements.cameraInput.addEventListener('change', () => handlePhotoSelected(takeSelectedFile(elements.cameraInput), prepareCameraPhoto));
+if (/Android/i.test(navigator.userAgent)) {
+  elements.galleryInput.accept = ANDROID_GALLERY_ACCEPT;
+  if ('showOpenFilePicker' in window) {
+    elements.choosePhotoLabel.addEventListener('click', (event) => {
+      event.preventDefault();
+      chooseFromFilesApp();
+    });
+  }
+}
 elements.sendButton.addEventListener('click', handleSend);
 render();

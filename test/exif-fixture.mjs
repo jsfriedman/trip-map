@@ -33,7 +33,13 @@ const toDegreesMinutesSeconds = (decimal) => {
   return [degrees, minutes, (Math.abs(decimal) - degrees - minutes / 60) * 3600];
 };
 
-function gpsEntries({ lat, lon, gpsTime, gpsDate }) {
+// Android blanks the GPS values in place and leaves the tags, so each number reads as 0/0.
+const blankedGpsEntries = () => [1, 2, 3, 4].map((tag) => (tag % 2 === 1
+  ? { tag, type: ASCII, data: Buffer.alloc(2) }
+  : { tag, type: RATIONAL, data: Buffer.alloc(24) }));
+
+function gpsEntries({ lat, lon, gpsTime, gpsDate, blanked }) {
+  if (blanked) return blankedGpsEntries();
   return [
     ...(lat === undefined ? [] : [
       ascii(1, lat < 0 ? 'S' : 'N'), rationals(2, toDegreesMinutesSeconds(lat)),
